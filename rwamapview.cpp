@@ -366,6 +366,10 @@ void RwaMapView::receiveMouseMoveEvent(const QMouseEvent*, const QPointF myPoint
 bool RwaMapView::mouseDownEntities(const QPointF myPoint)
 {
     currentEntityPoint = nullptr;
+
+    if(RwaHeadtrackerConnect::getInstance()->heroFollowsRtkPosition())
+        return false;
+
     QmapPoint* tmppoint = new QmapPoint(myPoint.x(), myPoint.y());
     for (int i=0; i<entityLayer->geometries.count(); i++)
     {
@@ -377,14 +381,8 @@ bool RwaMapView::mouseDownEntities(const QPointF myPoint)
              break;
         }
     }
-
-    if(currentEntityPoint)
-    {
-        delete tmppoint;
-        return true;
-    }
-    else
-        return false;
+    delete tmppoint;
+    return currentEntityPoint != nullptr;
 }
 
 bool RwaMapView::mouseDownScenes(const QPointF myPoint)

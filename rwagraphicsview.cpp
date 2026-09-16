@@ -1307,6 +1307,7 @@ void RwaGraphicsView::redrawStateRadii()
 
 void RwaGraphicsView::redrawEntities()
 {
+    currentEntityPoint = nullptr;
     entityLayer->clearGeometries();
     for (int i=0; i<backend->simulator->entities.count(); i++)
     {
@@ -1320,6 +1321,7 @@ void RwaGraphicsView::redrawEntities()
 
 void RwaGraphicsView::setEntityCoordinates2CurrentScene()
 {
+    currentEntityPoint = nullptr;
     entityLayer->clearGeometries();
     for (int i=0; i<backend->simulator->entities.count(); i++)
     {
@@ -1334,6 +1336,7 @@ void RwaGraphicsView::setEntityCoordinates2CurrentScene()
 
 void RwaGraphicsView::setEntityCoordinates2CurrentState()
 {
+    currentEntityPoint = nullptr;
     entityLayer->clearGeometries();
     for (int i=0; i<backend->simulator->entities.count(); i++)
     {

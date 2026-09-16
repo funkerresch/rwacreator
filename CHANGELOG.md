@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Crash when dragging the hero on the Map View while the RTK headtracker
+  streams positions. Every fix redraws the entity layer, which deletes the hero
+  marker the drag still held; the next mouse move wrote to the freed
+  `QmapPoint`. The entity redraws now drop the drag pointer first (as the
+  landmark redraw already did), and with Hero Follows RTK Position the hero
+  cannot be picked up at all, matching the disabled "Move Hero here" menu
+  entry.
+
 ## [1.6.4] - 2026-09-14
 
 ### Changed
