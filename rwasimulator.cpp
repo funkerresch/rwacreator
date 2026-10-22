@@ -122,12 +122,10 @@ void RwaSimulator::receiveLastTouchedScene(RwaScene *scene)
 
 void RwaSimulator::receivePositionMessage(QVariant data)
 {
-    qDebug() << data;
-    double lon = data.toList().at(0).toDouble();
-    double lat = data.toList().at(1).toDouble();
     std::vector pos = std::vector<double>(2,0);
-    pos[0] = lon;
-    pos[1] = lat;
+    pos[0] = data.toList().at(0).toDouble(); // lon
+    pos[1] = data.toList().at(1).toDouble(); // lat
+    qDebug() << "OSC /position" << pos[0] << pos[1];
 
     if(simulationIsRunning)
     {
