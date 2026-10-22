@@ -367,10 +367,7 @@ bool RwaMapView::mouseDownEntities(const QPointF myPoint)
 {
     currentEntityPoint = nullptr;
 
-    // A hero driven by live positions cannot be dragged: the next fix would
-    // snap it back and redraw the marker from under the drag.
-    if(RwaHeadtrackerConnect::getInstance()->heroFollowsRtkPosition()
-       || backend->simulator->oscPositionIsLive())
+    if(backend->simulator->heroIsRemoteControlled())
         return false;
 
     QmapPoint* tmppoint = new QmapPoint(myPoint.x(), myPoint.y());
@@ -618,11 +615,10 @@ void RwaMapView::showLandmarkMenu(RwaLandmark *landmark, const QPoint &globalPos
     QMenu menu(this);
 
     QAction *moveHero = menu.addAction(tr("Move Hero here"));
-    RwaHeadtrackerConnect *headtracker = RwaHeadtrackerConnect::getInstance();
-    if(headtracker->heroFollowsRtkPosition())
+    if(backend->simulator->heroIsRemoteControlled())
     {
         moveHero->setEnabled(false);
-        moveHero->setText(tr("Move Hero here (hero follows RTK position)"));
+        moveHero->setText(tr("Move Hero here (hero follows a remote position)"));
     }
 
     RwaAsset1 *asset = backend->getLastTouchedAssetItem();
