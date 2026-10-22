@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.5] - 2026-10-22
+
 ### Fixed
 
 - Crash when dragging the hero on the Map View while the RTK headtracker
