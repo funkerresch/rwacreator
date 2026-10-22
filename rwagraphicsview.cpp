@@ -203,6 +203,7 @@ void RwaGraphicsView::updateTileCache()
 void RwaGraphicsView::initNewGame()
 {
     updateTileCache();
+    currentEntityPoint = nullptr;
     entityLayer->clearGeometries();
     entityInitialized = false;
 }

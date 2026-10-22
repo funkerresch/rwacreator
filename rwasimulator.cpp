@@ -129,6 +129,7 @@ void RwaSimulator::receivePositionMessage(QVariant data)
 
     if(simulationIsRunning)
     {
+        lastOscPosition.start();
         RwaEntity *entity;
         foreach(entity, entities)
         {
@@ -136,6 +137,12 @@ void RwaSimulator::receivePositionMessage(QVariant data)
             emit backend->sendHeroPositionEdited();
         }
     }
+}
+
+bool RwaSimulator::oscPositionIsLive(int maxAgeMs) const
+{
+    return simulationIsRunning && lastOscPosition.isValid()
+        && lastOscPosition.elapsed() <= maxAgeMs;
 }
 
 // Unlike the OSC /position path this applies whether or not the simulation

@@ -367,7 +367,10 @@ bool RwaMapView::mouseDownEntities(const QPointF myPoint)
 {
     currentEntityPoint = nullptr;
 
-    if(RwaHeadtrackerConnect::getInstance()->heroFollowsRtkPosition())
+    // A hero driven by live positions cannot be dragged: the next fix would
+    // snap it back and redraw the marker from under the drag.
+    if(RwaHeadtrackerConnect::getInstance()->heroFollowsRtkPosition()
+       || backend->simulator->oscPositionIsLive())
         return false;
 
     QmapPoint* tmppoint = new QmapPoint(myPoint.x(), myPoint.y());
