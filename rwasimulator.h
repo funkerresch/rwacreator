@@ -103,7 +103,6 @@ public:
 
 signals:
     void updateScene();
-    void sendRedrawAssets();
     void sendAudioDevicesChanged();
 
     /** The simulation was started or stopped, no matter from where: the toolbar
@@ -116,7 +115,6 @@ signals:
     void sendSelectedState(RwaState *state);
 
 public slots:
-    void receiveRedrawAssetsFromRuntime();
     void receiveCurrentSceneFromRuntime(RwaScene *scene);
     void receiveCurrentStateFromRuntime(RwaState *state);
     void receiveNewGameSignal();
@@ -177,6 +175,9 @@ public slots:
     void receiveStep();
     void receiveUndoGameLoaded();
     void receivePositionMessage(QVariant data);
+    /** RTK position from the headtracker assembly (713d0004), only while
+     *  Headtracker > Hero Follows RTK Position is on. Degrees. */
+    void receiveRtkPosition(double latitude, double longitude);
 
 private:
     qint32 schedulerFrequency;

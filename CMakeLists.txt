@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.5)
 
 project(rwacreator
-    VERSION 1.6.0
+    VERSION 1.6.4
     LANGUAGES C CXX
 )
 
@@ -79,7 +79,13 @@ set(RWACREATOR_HEADERS
     libogg/include/ogg/os_types.h
     lo/lo.h
     rwaasset1.h
+    rwacasterdialog.h
+    rwacastersettings.h
     rwaheadtrackerconnect.h
+    rwaheadtrackerview.h
+    rwalandmark.h
+    rwalandmarkdialog.h
+    rwantripclient.h
     rwahistory.h
     rwainputdialog.h
     rwalocation1.h
@@ -195,7 +201,13 @@ set(RWACREATOR_SOURCES
     oggread~.c
     pd-extra/pd/externals/freeverb~/freeverb~.c
     rwaasset1.cpp
+    rwacasterdialog.cpp
+    rwacastersettings.cpp
     rwaheadtrackerconnect.cpp
+    rwaheadtrackerview.cpp
+    rwalandmark.cpp
+    rwalandmarkdialog.cpp
+    rwantripclient.cpp
     rwahistory.cpp
     rwainputdialog.cpp
     rwalocation1.cpp
@@ -611,6 +623,7 @@ if(RWA_BUILD_TRACE_TOOLS)
         rwaasset1.cpp
         rwaarea.cpp
         rwalocation1.cpp
+        rwalandmark.cpp
         rwautilities.cpp
         rwaattribute.cpp
         rwaimport.cpp

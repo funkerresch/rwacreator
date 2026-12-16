@@ -7,6 +7,136 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.4] - 2026-09-14
+
+### Changed
+
+- Correctly assign icons to moving and rotating assets on the maps. The markers
+  now say what they are: the speaker is where an asset sounds, the "star"
+  (`movingAssetAnchor.svg`, the same icon as the asset list's moving badge) is
+  the anchor of a moving or rotating asset (the target of a moving asset, the
+  centre of a rotating one) and the "distance" icon (`movingAssetStart.svg`) is
+  the start of a moving asset.
+
+- A dotted line joins start and target of a moving asset. During simulation, a
+  speaker travels along that line with the channel speakers around it.
+
+- Both the Map View and the State View show all of this (the Map View used to
+  hide the start marker, the State View the travelling one, and the travelling
+  marker wore the star while the speaker sat on the target).
+
+- The star and the start marker are what you drag; the travelling speaker is not
+  draggable. `RwaGraphicsView::assetMarkerPixmap()` is the one place that
+  decides which pixmap a marker gets; `RwaTrajectory` (in `rwamapitem.*`) draws
+  the line - a `QmapPoint` rather than qmapcontrol's `LineString`, because
+  `Layer::clearGeometries()` only deletes point geometries.
+  
+- The moving assets icon files are renamed after to better reflect their meaning:
+  `audiosourcestartpoint.svg` (the star) is now `movingAssetAnchor.svg`,
+  `audiosourcestartpoint1.svg` is now `movingAssetStart.svg`.
+
+## [1.6.3] - 2026-09-13
+
+### Changed
+
+- Assets can be moved while the simulation runs. In the State View an asset, its
+  channels, its start point and its reflections are dragged as before, and a
+  landmark's *Move "`<asset>`" here* works as well; the running simulation
+  spatialises the asset from its new position at once, so distances can be tuned
+  by ear. `RwaAsset1::setCoordinates` now keeps the runtime's live position
+  (`currentPosition`) in step for an asset that is not travelling; a travelling
+  asset's path shifts with its end point and is re-planned on the next
+  activation. Unchanged: the state area is edited only while the simulation is
+  stopped (like in the Map View), and deleting is refused. No change to
+  `RwaRuntime`.
+
+- The asset markers are no longer rebuilt on every tick of the simulation. The
+  runtime's per-tick signal now moves the existing markers in place
+  (`RwaGraphicsView::updateAssetPositions()`, connected in the base class, so
+  the State View animates travelling assets and rotating channels as well); the
+  layers are rebuilt on simulation start and stop, where the moving-position
+  markers appear and disappear, and on state changes as before. The State View's
+  drag remembers what it grabbed (asset, marker type, channel) instead of a
+  pointer to the marker, so a rebuild during a drag (a state change of the
+  running simulation) no longer leaves it with a deleted marker; a drag ends if
+  such a state change selected another asset. The simulator's unconnected relay
+  of the runtime's redraw signal is gone.
+
+## [1.6.2] - 2026-09-13
+
+### Added
+
+- Landmarks on the map (`RwaLandmark`, Map View). The flag button in the Map
+  View toolbar records a landmark at the hero's position: the live RTK fix when
+  *Hero Follows RTK Position* is on, otherwise wherever the hero was dragged. A
+  dialog takes name and description and shows how the position was captured (RTK
+  fixed / float / GNSS / by hand, accuracy, time). This data are stored with the
+  landmark. Flags carry their name as a label. Click selects, drag moves,
+  double-click edits, Delete/Backspace removes, and a right-click context menu
+  offers *Move Hero Here* (disabled while the hero follows RTK), *Move
+  "`<asset>`" here* (the selected asset's anchor plus its channel and reflection
+  positions, like a State View drag), *Edit...* and *Delete*. A *Show Landmarks*
+  toggle sits next to *Show Assets*. Every change is an undo step. Stored in the
+  `.rwa` as a `<landmarks>` block next to the scenes (the RWA Player's importer
+  ignores unknown elements, it stays unaffected).
+
+### Changed
+
+- `MapControl` (vendored qmapcontrol, patched): the map view now sees a
+  mouse press before the widget acts on it, and `setRightClickConsumed()`
+  lets a context menu suppress the right-click zoom.
+
+## [1.6.1] - 2026-09-12
+
+### Added
+
+- Corrections over BLE for rtk-rover >= 0.48.0 assemblies (ADR-001 in repo
+  rtk-rover, PROJECT-PLAN v4 §5.6). Since that firmware the assembly has no
+  WiFi; whoever holds the BLE connection is the NTRIP client. The Creator now
+  proxies the loop like the Player: `RwaNtripClient` (QTcpSocket, a mirror of
+  the Player's `NtripClient.swift`: one request per connection,
+  ICY/HTTP/SOURCETABLE/401 classification, 30 s connect grace then 10 s no-RTCM
+  hangup, 5 s -> 60 s backoff, GGA to the caster every 10 s) feeds the caster's
+  RTCM stream to the new RTCM writer in `DeviceHandler` (`713d0006`, write
+  without response, MTU-3 chunks paced at one connection interval, 8 KB
+  drop-oldest queue); the receiver's own GGA (`713d0007`) goes back up, seeded
+  from the hero's map position until the receiver has a fix.
+
+  - **Single session per account**: the client exists only while the connected
+    assembly offers the RTCM downlink and *Headtracker > NTRIP Corrections* is
+    on; it stops on BLE disconnect. A unit's single-session caster account is
+    therefore never used by the Creator and the Player at the same time unless
+    both hold a BLE connection, which one unit cannot.
+  
+  - *Headtracker > NTRIP Caster...*: host, port, mount point, username, password
+    (`RwaCasterSettings`, QSettings `caster/*`, password masked in the dialog
+    and stored in the plist like the Player's UserDefaults). Saving restarts a
+    running session.
+  
+- RTK position feed: the raw position on `713d0004` ("lat latHp lon lonHp", UBX
+  high-precision integers) is decoded (`DeviceHandler::positionReceived`).
+  *Headtracker > Hero Follows RTK Position* (persisted) moves the hero to every
+  fix, simulation running or not, unlike the OSC `/position` path which only
+  applies while simulating.
+
+- *View > Headtracker View*: a dock view with the live numbers at 1 Hz:
+  Bluetooth link and device, heading frame rate and inter-arrival interval,
+  caster endpoint, session state and reconnects, RTCM bytes from the caster / to
+  the assembly / dropped, GGA source and age, last caster error, RTK position
+  and rate.
+
+  From the telemetry service (`713d0100`, decoded in `DeviceHandler` with
+  `QCborValue`): fix type, carrier solution, satellites, correction age,
+  horizontal / vertical accuracy (`gnss_fix`), battery voltage with a linear
+  3.3-4.2 V estimate and firmware version (`heartbeat`). A CTRL `status_dump`
+  (0x02) is sent after subscribing so the first heartbeat arrives right away.
+
+### Notes
+
+- Pairing: rtk-rover 0.48.0 (branch `ble-only-transport`). Older assemblies keep
+  heading, position and step; the Headtracker View reports "assembly has no RTCM
+  downlink" for them.
+
 ## [1.6.0] - 2026-09-04
 
 ### Added

@@ -52,6 +52,9 @@ RwaSimulator::RwaSimulator(QObject *parent, RwaBackend *backend) :
     connect (headTracker, SIGNAL(sendStep()),
              this, SLOT(receiveStep()));
 
+    connect (headTracker, SIGNAL(sendPosition(double, double)),
+             this, SLOT(receiveRtkPosition(double, double)));
+
     connect (backend, SIGNAL(newGameLoaded()),
              this, SLOT(receiveNewGameSignal()));
 
@@ -67,8 +70,10 @@ RwaSimulator::RwaSimulator(QObject *parent, RwaBackend *backend) :
     connect (runtime, SIGNAL(sendSelectedState(RwaState *)),
                  this, SLOT(receiveCurrentStateFromRuntime(RwaState *)));
 
+    // Every tick the runtime has moved travelling assets and rotated channels;
+    // the maps move their markers in place (the layers are rebuilt on start and stop only).
     connect (runtime, SIGNAL(sendRedrawAssets()),
-                 this, SLOT(receiveRedrawAssetsFromRuntime()));
+                 backend, SIGNAL(sendAssetPositionsChanged()));
 
     QObject::connect(registerPath, SIGNAL(data(QVariant) ), this, SLOT( receiveRegisterMessage(QVariant)) );
     QObject::connect(positionPath, SIGNAL(data(QVariant) ), this, SLOT( receivePositionMessage(QVariant)) );
@@ -82,11 +87,6 @@ RwaSimulator::~RwaSimulator()
     delete ap;
     foreach(oscDevice *device, devices)
         delete (device);
-}
-
-void RwaSimulator::receiveRedrawAssetsFromRuntime()
-{
-    emit sendRedrawAssets();
 }
 
 void RwaSimulator::receiveCurrentSceneFromRuntime(RwaScene *scene)
@@ -138,6 +138,19 @@ void RwaSimulator::receivePositionMessage(QVariant data)
             emit backend->sendHeroPositionEdited();
         }
     }
+}
+
+// Unlike the OSC /position path this applies whether or not the simulation
+// runs: the toggle is the creator's explicit opt-in, and watching the fix
+// scatter on the map without audio is part of the field workflow.
+void RwaSimulator::receiveRtkPosition(double latitude, double longitude)
+{
+    std::vector<double> pos = {longitude, latitude};
+    RwaEntity *entity;
+    foreach(entity, entities)
+        entity->setCoordinates(pos);
+    if(!entities.isEmpty())
+        emit backend->sendHeroPositionEdited();
 }
 
 void RwaSimulator::receiveRegisterMessage(QVariant data)
@@ -366,6 +379,7 @@ void RwaSimulator::startRwaSimulation()
     simulationIsRunning = true;
     sendSelectedScene2Devices();
     emit sendSimulationRunningChanged(true);
+    emit backend->sendRedrawAssets(); // the maps add the moving-position markers
 }
 
 void RwaSimulator::sendMasterFade(float target, int milliseconds)
@@ -458,6 +472,7 @@ void RwaSimulator::finishStopRwaSimulation()
     simulationIsRunning = false;
     stopInProgress = false;
     emit sendSimulationRunningChanged(false);
+    emit backend->sendRedrawAssets(); // the maps drop the moving-position markers
 
     if(startPending)
     {
@@ -591,5 +606,4 @@ void RwaSimulator::updateRwaGameState()
 {
     RwaEntity *entity = entities.front();
     runtime->update(entity);
-    emit backend->sendRedrawAssets();
 }

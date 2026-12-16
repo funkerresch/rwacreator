@@ -1,13 +1,41 @@
 #include "rwagraphicsview.h"
+#include <QPainter>
+#include <algorithm>
 #include <cmath>
 #include "rwastyles.h"
 #include "rwathemedicon.h"
 #include <math.h>
 
+// Pads a rendered flag icon (landmark.svg) onto a square transparent canvas so
+// that the bottom of the flag pole is at the canvas centre. The tip's place
+// inside images/landmark.svg (viewBox 0 -960 960 960) follows from its path:
+// the pole spans x 222.46..266.31 (centre 244.4 -> 0.2546 of the width) and
+// ends at y -442.85 + 288.43 + 15.9 = -138.52 (-> 0.8557 of the height).
+static QPixmap flagMarkerPixmap(const QPixmap &icon)
+{
+    const qreal tipX = 0.2546 * icon.width();
+    const qreal tipY = 0.8557 * icon.height();
+    // big enough to hold the icon with the tip at the centre, and even.
+    const int half = int(std::ceil(std::max({tipX, icon.width() - tipX, tipY, icon.height() - tipY}))) + 1;
+    QPixmap canvas(2 * half, 2 * half);
+    canvas.fill(Qt::transparent);
+    QPainter painter(&canvas);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawPixmap(QPointF(half - tipX, half - tipY), icon);
+    return canvas;
+}
+
 RwaGraphicsView::RwaGraphicsView(QWidget *parent, RwaScene *scene, QString name) :
     RwaView(parent, scene, name)
 {
     QString path = backend->completeBundlePath;
+
+    // Simulation start and stop rebuild the markers (moving-position markers come and go);
+    // every tick in between only moves them.
+    connect(backend, SIGNAL(sendRedrawAssets()),
+            this, SLOT(redrawAssets()));
+    connect(backend, SIGNAL(sendAssetPositionsChanged()),
+            this, SLOT(updateAssetPositions()));
 
     stateLineEditVisible = false;
     entityLineEditVisible = false;
@@ -18,6 +46,7 @@ RwaGraphicsView::RwaGraphicsView(QWidget *parent, RwaScene *scene, QString name)
     statesVisible = false;
     stateRadiusVisible = false;
     assetStartPointsVisible = true;
+    assetMovingPointVisible = true;
     assetReflectionsVisible = true;
     sceneRadiusVisible = false;
 
@@ -56,12 +85,15 @@ RwaGraphicsView::RwaGraphicsView(QWidget *parent, RwaScene *scene, QString name)
     stateRadiusLayer = new GeometryLayer("Radius Layer", mapadapter);
     mc->addLayer(stateRadiusLayer);
 
+    assetTrajectoryLayer = new GeometryLayer("Asset Trajectory Layer", mapadapter);
+    mc->addLayer(assetTrajectoryLayer);
+
     assetLayer = new GeometryLayer("Asset Layer", mapadapter);
     assetLayer->setActivePixmap(QPixmap(path+"images/audiosourceselected.svg").scaled(21, 21, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     assetLayer->setPassivePixmap(QPixmap(path+"images/audiosource.svg").scaled(21, 21, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     assetLayer->setPixmap3(QPixmap(path+"images/audiochannelsource.svg").scaled(21, 21, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    assetLayer->setPixmap4(QPixmap(path+"images/audiosourcestartpoint.svg").scaled(21, 21, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    assetLayer->setPixmap5(QPixmap(path+"images/audiosourcestartpoint1.svg").scaled(21, 21, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    assetLayer->setPixmap4(QPixmap(path+"images/movingAssetAnchor.svg").scaled(21, 21, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    assetLayer->setPixmap5(QPixmap(path+"images/movingAssetStart.svg").scaled(21, 21, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     mc->addLayer(assetLayer);
 
     // channel/start point/moving position icons of the selected asset get the
@@ -70,13 +102,26 @@ RwaGraphicsView::RwaGraphicsView(QWidget *parent, RwaScene *scene, QString name)
     QColor selectionColor("#F19E39");
     QByteArray assetIconBlue("#2854C5");
     selectedChannelPixmap = rwaRenderRecoloredSvg(path+"images/audiochannelsource.svg", selectionColor, QSize(21, 21), 1.0, assetIconBlue);
-    selectedMovingPositionPixmap = rwaRenderRecoloredSvg(path+"images/audiosourcestartpoint.svg", selectionColor, QSize(21, 21), 1.0, assetIconBlue);
-    selectedStartPointPixmap = rwaRenderRecoloredSvg(path+"images/audiosourcestartpoint1.svg", selectionColor, QSize(21, 21), 1.0, assetIconBlue);
+    selectedAnchorPixmap = rwaRenderRecoloredSvg(path+"images/movingAssetAnchor.svg", selectionColor, QSize(21, 21), 1.0, assetIconBlue);
+    selectedStartPointPixmap = rwaRenderRecoloredSvg(path+"images/movingAssetStart.svg", selectionColor, QSize(21, 21), 1.0, assetIconBlue);
+    trajectoryPen = QPen(QColor(QString::fromLatin1(assetIconBlue)), 1.5, Qt::DotLine, Qt::RoundCap);
+    selectedTrajectoryPen = QPen(selectionColor, 1.5, Qt::DotLine, Qt::RoundCap);
 
     assetReflectionLayer = new GeometryLayer("Asset Reflection Layer", mapadapter);
     assetReflectionLayer->setActivePixmap(QPixmap(path+"images/audioreflectionactive.svg").scaled(21, 21, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     assetReflectionLayer->setPassivePixmap(QPixmap(path+"images/audioreflectionpassive.svg").scaled(21, 21, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     mc->addLayer(assetReflectionLayer);
+
+    // Landmarks (flags) sit below the hero so the hero stays draggable on top.
+    // The map centres every pixmap on its coordinate, so the flag icon is
+    // padded onto a canvas whose centre is the tip of the flag pole: the tip,
+    // not the icon's middle, marks the recorded position.
+    landmarkLayer = new GeometryLayer("Landmark Layer", mapadapter);
+    landmarkPassivePixmap = flagMarkerPixmap(QPixmap(path+"images/landmark.svg").scaled(21, 21, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    landmarkActivePixmap = flagMarkerPixmap(rwaRenderRecoloredSvg(path+"images/landmark.svg", selectionColor, QSize(21, 21), 1.0, assetIconBlue));
+    landmarkLayer->setActivePixmap(landmarkActivePixmap);
+    landmarkLayer->setPassivePixmap(landmarkPassivePixmap);
+    mc->addLayer(landmarkLayer);
 
     entityLayer = new GeometryLayer("Client Layer", mapadapter);
     entityLayer->setActivePixmap(QPixmap(path+"images/hero4.png"));
@@ -242,6 +287,7 @@ void RwaGraphicsView::setAssetsVisible(bool onOff)
 {
     this->assetsVisible = onOff;
     assetLayer->setVisible(onOff);
+    assetTrajectoryLayer->setVisible(onOff);
     redrawAssets();
 }
 
@@ -250,6 +296,60 @@ void RwaGraphicsView::setRadiiVisible(bool onOff)
     this->stateRadiusVisible = onOff;
     stateRadiusLayer->setVisible(onOff);
     redrawStateRadii();
+}
+
+void RwaGraphicsView::setLandmarksVisible(bool onOff)
+{
+    landmarksVisible = onOff;
+    landmarkLayer->setVisible(onOff);
+    redrawLandmarks();
+}
+
+// flag plus name label. Like drawState, a (hidden) line edit is attached too:
+// the point only draws its label when it also owns a line edit.
+void RwaGraphicsView::drawLandmark(RwaLandmark *landmark, bool isActive)
+{
+    if(!landmark)
+        return;
+
+    QmapPoint *point = new QmapPoint(landmark->getCoordinates()[0], landmark->getCoordinates()[1],
+                                     isActive ? landmarkLayer->getActivePixmap() : landmarkLayer->getPassivePixmap(),
+                                     landmark);
+    QLineEdit *nameEdit = new QLineEdit(mc);
+    nameEdit->setFixedWidth(80);
+    nameEdit->setFixedHeight(21);
+    QLabel *nameLabel = new QLabel(mc);
+    nameLabel->setFixedWidth(100);
+    nameLabel->setFixedHeight(21);
+    point->addLineEditWidget(nameEdit);
+    point->addLabelWidget(nameLabel);
+    point->setLineEditVisible(false);
+    point->setLabelVisible(true);
+    // the canvas centre is the pole tip (flagMarkerPixmap): label a little
+    // right of the pole and below the flag.
+    const QPixmap *pixmap = point->pixmap();
+    point->setLabelOffset(QPoint(pixmap->width() / 2 + 4, pixmap->height() / 2 + 3));
+    landmarkLayer->addGeometry(point);
+}
+
+void RwaGraphicsView::redrawLandmarks()
+{
+    currentLandmarkPoint = nullptr;
+    landmarkLayer->clearGeometries();
+
+    if(currentLandmark && !backend->getLandmarks().contains(currentLandmark))
+        currentLandmark = nullptr;   // deleted or replaced by a reload
+
+    if(landmarksVisible)
+    {
+        foreach(RwaLandmark *landmark, backend->getLandmarks())
+            drawLandmark(landmark, landmark == currentLandmark);
+    }
+
+    // clearing a layer removes the label widgets at once but leaves the
+    // pixmaps on screen until the next paint, so ask for one (a delete via
+    // the Delete key or the context menu has no mouse event to trigger it).
+    mc->updateRequestNew();
 }
 
 void RwaGraphicsView::movePixmapsOfCurrentAsset(double dx, double dy)
@@ -264,6 +364,7 @@ void RwaGraphicsView::movePixmapsOfCurrentAsset(double dx, double dy)
     }
 
     moveReflectionPixmapsOfCurrentAsset(dx, dy);
+    updateTrajectories();
 }
 
 void RwaGraphicsView::movePixmapsOfCurrentAssetChannel(double dx, double dy, int channel)
@@ -404,6 +505,7 @@ void RwaGraphicsView::movePixmapsOfCurrentState(double dx, double dy)
                 movePixmapsOfAssetReflections(dx, dy);
         }
     }
+    updateTrajectories();
 }
 
 void RwaGraphicsView::updateAssetPixmaps()
@@ -412,22 +514,16 @@ void RwaGraphicsView::updateAssetPixmaps()
     {
         RwaMapItem *point;
         point = static_cast<RwaMapItem *>(assetLayer->geometries.at(i));
-        bool selected = (point->data == currentAsset);
-        switch(point->getRwaType())
-        {
-            case RWAPOSITIONTYPE_ASSET:
-                point->setPixmap(selected ? assetLayer->getActivePixmap() : assetLayer->getPassivePixmap());
-                break;
-            case RWAPOSITIONTYPE_ASSETCHANNEL:
-                point->setPixmap(selected ? &selectedChannelPixmap : assetLayer->getPixmap3());
-                break;
-            case RWAPOSITIONTYPE_CURRENTASSETPOSITION:
-                point->setPixmap(selected ? &selectedMovingPositionPixmap : assetLayer->getPixmap4());
-                break;
-            case RWAPOSITIONTYPE_ASSETSTARTPOINT:
-                point->setPixmap(selected ? &selectedStartPointPixmap : assetLayer->getPixmap5());
-                break;
-        }
+        RwaAsset1 *asset = static_cast<RwaAsset1 *>(point->data);
+        if(!asset)
+            continue;
+        point->setPixmap(assetMarkerPixmap(asset, point->getRwaType(), asset == currentAsset));
+    }
+
+    for(Geometry *geometry : assetTrajectoryLayer->geometries)
+    {
+        RwaTrajectory *trajectory = static_cast<RwaTrajectory *>(geometry);
+        trajectory->setTrajectoryPen(trajectory->getRwaItem() == currentAsset ? selectedTrajectoryPen : trajectoryPen);
     }
 
     if(assetLayer->isVisible())
@@ -885,35 +981,33 @@ void RwaGraphicsView::drawAsset(RwaAsset1 *item, bool isActive)
     if(item->getMute())
         return;
 
-    QPixmap *channelPixmap = isActive ? &selectedChannelPixmap : assetLayer->getPixmap3();
-    QPixmap *movingPositionPixmap = isActive ? &selectedMovingPositionPixmap : assetLayer->getPixmap4();
-    QPixmap *startPointPixmap = isActive ? &selectedStartPointPixmap : assetLayer->getPixmap5();
-
-    if(isActive)
-        mapItem = new RwaMapItem(QPointF(item->getCoordinates()[0],item->getCoordinates()[1]), item, RWAPOSITIONTYPE_ASSET, assetLayer->getActivePixmap());
-    else
-        mapItem = new RwaMapItem(QPointF(item->getCoordinates()[0],item->getCoordinates()[1]), item, RWAPOSITIONTYPE_ASSET, assetLayer->getPassivePixmap());
-
+    // The asset's own marker, the one to drag: a speaker where the asset sounds. A moving
+    // or rotating asset gets the star instead (the target of the movement, the centre of
+    // rotation), its sound is elsewhere: on the travelling speaker below, or on the
+    // channel speakers rotating around the star.
+    mapItem = new RwaMapItem(QPointF(item->getCoordinates()[0],item->getCoordinates()[1]), item, RWAPOSITIONTYPE_ASSET, assetMarkerPixmap(item, RWAPOSITIONTYPE_ASSET, isActive));
     mapItem->setAllowTouches(true);
     assetLayer->addGeometry(mapItem);
-
-   // if(!backend->isSimulationRunning() && !item->individuellChannelPositions)
-        //item->calculateChannelPositions(); // else they are calculated in the gameloop for visualisation purposes
 
     if(item->getMoveFromStartPosition())
     {
         if(assetStartPointsVisible)
         {
-            mapItem = new RwaMapItem(QPointF(item->getStartPosition()[0], item->getStartPosition()[1]), item, RWAPOSITIONTYPE_ASSETSTARTPOINT, startPointPixmap);
+            mapItem = new RwaMapItem(QPointF(item->getStartPosition()[0], item->getStartPosition()[1]), item, RWAPOSITIONTYPE_ASSETSTARTPOINT, assetMarkerPixmap(item, RWAPOSITIONTYPE_ASSETSTARTPOINT, isActive));
             mapItem->setAllowTouches(true);
             assetLayer->addGeometry(mapItem);
         }
 
+        RwaTrajectory *trajectory = new RwaTrajectory(item, isActive ? selectedTrajectoryPen : trajectoryPen);
+        trajectory->setEndpoints(QPointF(item->getStartPosition()[0], item->getStartPosition()[1]),
+                                 QPointF(item->getCoordinates()[0], item->getCoordinates()[1]));
+        assetTrajectoryLayer->addGeometry(trajectory);
+
         if(backend->isSimulationRunning() && assetMovingPointVisible)
         {
+            // currently sounding location of asset
             QPointF tmp = QPointF(item->getCurrentPosition()[0], item->getCurrentPosition()[1]);
-            //qDebug() << tmp.x() << " " << tmp.y();
-            mapItem = new RwaMapItem(tmp, item, RWAPOSITIONTYPE_CURRENTASSETPOSITION, movingPositionPixmap);
+            mapItem = new RwaMapItem(tmp, item, RWAPOSITIONTYPE_CURRENTASSETPOSITION, assetMarkerPixmap(item, RWAPOSITIONTYPE_CURRENTASSETPOSITION, isActive));
             mapItem->setAllowTouches(false);
             assetLayer->addGeometry(mapItem);
         }
@@ -924,7 +1018,7 @@ void RwaGraphicsView::drawAsset(RwaAsset1 *item, bool isActive)
         int32_t channelCount = RwaAsset1::channelCountForPlaybackType(item->getPlaybackType());
         for(int32_t i = 0; i < channelCount; i++)
         {
-            mapItem = new RwaMapItem(QPointF(item->channelcoordinates[i][0], item->channelcoordinates[i][1]), item, RWAPOSITIONTYPE_ASSETCHANNEL, channelPixmap, i);
+            mapItem = new RwaMapItem(QPointF(item->channelcoordinates[i][0], item->channelcoordinates[i][1]), item, RWAPOSITIONTYPE_ASSETCHANNEL, assetMarkerPixmap(item, RWAPOSITIONTYPE_ASSETCHANNEL, isActive), i);
             assetLayer->addGeometry(mapItem);
         }
     }
@@ -965,10 +1059,11 @@ void RwaGraphicsView::redrawAssets()
     if(!currentScene)
         return;
 
-    // always clear both layers: hidden layers still hit-test their geometries,
+    // always clear the layers: hidden layers still hit-test their geometries,
     // so leftovers would keep raw pointers to possibly deleted assets
     assetLayer->clearGeometries();
     assetReflectionLayer->clearGeometries();
+    assetTrajectoryLayer->clearGeometries();
 
     if(assetsVisible && !onlyAssetsOfCurrentStateVisible)
     {
@@ -991,6 +1086,106 @@ void RwaGraphicsView::redrawAssets()
         redrawAssetsOfCurrentState();
 }
 
+// Moves a marker only when the model position differs from the one it shows,
+// so a tick that changed nothing repaints nothing.
+static void moveMarkerTo(QmapPoint *point, const std::vector<double> &position)
+{
+    if(position.size() < 2)
+        return;
+    const QPointF target(position[0], position[1]);
+    if(point->coordinate() == target)
+        return;
+    point->setCoordinate(target);
+}
+
+/**
+ * Called on every tick of the simulation: the runtime moved travelling assets
+ * and rotated channels, and a drag may have moved anything. The markers follow
+ * the model in place. Adding and removing markers (assets added or removed,
+ * simulation started or stopped) stays with redrawAssets().
+ */
+void RwaGraphicsView::updateAssetPositions()
+{
+    for(Geometry *geometry : assetLayer->geometries)
+    {
+        RwaMapItem *point = static_cast<RwaMapItem *>(geometry);
+        RwaAsset1 *asset = static_cast<RwaAsset1 *>(point->data);
+        if(!asset)
+            continue;
+        switch(point->getRwaType())
+        {
+            case RWAPOSITIONTYPE_ASSET:
+                moveMarkerTo(point, asset->getCoordinates());
+                break;
+            case RWAPOSITIONTYPE_ASSETSTARTPOINT:
+                moveMarkerTo(point, asset->getStartPosition());
+                break;
+            case RWAPOSITIONTYPE_CURRENTASSETPOSITION:
+                moveMarkerTo(point, asset->getCurrentPosition());
+                break;
+            case RWAPOSITIONTYPE_ASSETCHANNEL:
+                moveMarkerTo(point, asset->channelcoordinates[point->getChannel()]);
+                break;
+            default:
+                break;
+        }
+    }
+
+    for(Geometry *geometry : assetReflectionLayer->geometries)
+    {
+        RwaMapItem *point = static_cast<RwaMapItem *>(geometry);
+        RwaAsset1 *asset = static_cast<RwaAsset1 *>(point->data);
+        if(asset && point->getRwaType() == RWAPOSITIONTYPE_REFLECTIONPOSITION)
+            moveMarkerTo(point, asset->reflectioncoordinates[point->getChannel()]);
+    }
+
+    updateTrajectories();
+}
+
+void RwaGraphicsView::updateTrajectories()
+{
+    for(Geometry *geometry : assetTrajectoryLayer->geometries)
+    {
+        RwaTrajectory *trajectory = static_cast<RwaTrajectory *>(geometry);
+        RwaAsset1 *asset = static_cast<RwaAsset1 *>(trajectory->getRwaItem());
+        if(!asset)
+            continue;
+        trajectory->setEndpoints(QPointF(asset->getStartPosition()[0], asset->getStartPosition()[1]),
+                                 QPointF(asset->getCoordinates()[0], asset->getCoordinates()[1]));
+    }
+}
+
+QPixmap *RwaGraphicsView::assetMarkerPixmap(RwaAsset1 *asset, int rwaType, bool selected)
+{
+    switch(rwaType)
+    {
+        case RWAPOSITIONTYPE_ASSET:
+            if(asset->getMoveFromStartPosition() || asset->getAutoRotate())
+                return selected ? &selectedAnchorPixmap : assetLayer->getPixmap4();
+            return selected ? assetLayer->getActivePixmap() : assetLayer->getPassivePixmap();
+        case RWAPOSITIONTYPE_CURRENTASSETPOSITION:
+            return selected ? assetLayer->getActivePixmap() : assetLayer->getPassivePixmap();
+        case RWAPOSITIONTYPE_ASSETCHANNEL:
+            return selected ? &selectedChannelPixmap : assetLayer->getPixmap3();
+        case RWAPOSITIONTYPE_ASSETSTARTPOINT:
+            return selected ? &selectedStartPointPixmap : assetLayer->getPixmap5();
+        default:
+            return assetLayer->getPassivePixmap();
+    }
+}
+
+RwaMapItem *RwaGraphicsView::findAssetItem(RwaAsset1 *asset, int rwaType, int channel)
+{
+    GeometryLayer *layer = (rwaType == RWAPOSITIONTYPE_REFLECTIONPOSITION) ? assetReflectionLayer : assetLayer;
+    for(Geometry *geometry : layer->geometries)
+    {
+        RwaMapItem *point = static_cast<RwaMapItem *>(geometry);
+        if(point->data == asset && point->getRwaType() == rwaType && point->getChannel() == channel)
+            return point;
+    }
+    return nullptr;
+}
+
 void RwaGraphicsView::redrawRadiusOfCurrentState()
 {
     if(!currentState)
@@ -1008,6 +1203,7 @@ void RwaGraphicsView::redrawAssetsOfCurrentState()
 
     assetLayer->clearGeometries();
     assetReflectionLayer->clearGeometries();
+    assetTrajectoryLayer->clearGeometries();
 
     if(currentState->getAssets().empty())
         return;
