@@ -366,6 +366,10 @@ void RwaMapView::receiveMouseMoveEvent(const QMouseEvent*, const QPointF myPoint
 bool RwaMapView::mouseDownEntities(const QPointF myPoint)
 {
     currentEntityPoint = nullptr;
+
+    if(backend->simulator->heroIsRemoteControlled())
+        return false;
+
     QmapPoint* tmppoint = new QmapPoint(myPoint.x(), myPoint.y());
     for (int i=0; i<entityLayer->geometries.count(); i++)
     {
@@ -377,14 +381,8 @@ bool RwaMapView::mouseDownEntities(const QPointF myPoint)
              break;
         }
     }
-
-    if(currentEntityPoint)
-    {
-        delete tmppoint;
-        return true;
-    }
-    else
-        return false;
+    delete tmppoint;
+    return currentEntityPoint != nullptr;
 }
 
 bool RwaMapView::mouseDownScenes(const QPointF myPoint)
@@ -617,11 +615,10 @@ void RwaMapView::showLandmarkMenu(RwaLandmark *landmark, const QPoint &globalPos
     QMenu menu(this);
 
     QAction *moveHero = menu.addAction(tr("Move Hero here"));
-    RwaHeadtrackerConnect *headtracker = RwaHeadtrackerConnect::getInstance();
-    if(headtracker->heroFollowsRtkPosition())
+    if(backend->simulator->heroIsRemoteControlled())
     {
         moveHero->setEnabled(false);
-        moveHero->setText(tr("Move Hero here (hero follows RTK position)"));
+        moveHero->setText(tr("Move Hero here (hero follows a remote position)"));
     }
 
     RwaAsset1 *asset = backend->getLastTouchedAssetItem();

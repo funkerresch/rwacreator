@@ -122,22 +122,13 @@ void RwaSimulator::receiveLastTouchedScene(RwaScene *scene)
 
 void RwaSimulator::receivePositionMessage(QVariant data)
 {
-    qDebug() << data;
-    double lon = data.toList().at(0).toDouble();
-    double lat = data.toList().at(1).toDouble();
     std::vector pos = std::vector<double>(2,0);
-    pos[0] = lon;
-    pos[1] = lat;
+    pos[0] = data.toList().at(0).toDouble(); // lon
+    pos[1] = data.toList().at(1).toDouble(); // lat
+    qDebug() << "OSC /position" << pos[0] << pos[1];
 
     if(simulationIsRunning)
-    {
-        RwaEntity *entity;
-        foreach(entity, entities)
-        {
-            entity->setCoordinates(pos);
-            emit backend->sendHeroPositionEdited();
-        }
-    }
+        applyRemotePosition(pos);
 }
 
 // Unlike the OSC /position path this applies whether or not the simulation
@@ -145,12 +136,24 @@ void RwaSimulator::receivePositionMessage(QVariant data)
 // scatter on the map without audio is part of the field workflow.
 void RwaSimulator::receiveRtkPosition(double latitude, double longitude)
 {
-    std::vector<double> pos = {longitude, latitude};
+    applyRemotePosition({longitude, latitude});
+}
+
+void RwaSimulator::applyRemotePosition(const std::vector<double> &position)
+{
+    lastRemotePosition.start();
     RwaEntity *entity;
     foreach(entity, entities)
-        entity->setCoordinates(pos);
+        entity->setCoordinates(position);
     if(!entities.isEmpty())
         emit backend->sendHeroPositionEdited();
+}
+
+bool RwaSimulator::heroIsRemoteControlled(int maxAgeMs) const
+{
+    if(RwaHeadtrackerConnect::getInstance()->heroFollowsRtkPosition())
+        return true;
+    return lastRemotePosition.isValid() && lastRemotePosition.elapsed() <= maxAgeMs;
 }
 
 void RwaSimulator::receiveRegisterMessage(QVariant data)

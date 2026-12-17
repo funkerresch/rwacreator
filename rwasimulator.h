@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QTimer>
+#include <QElapsedTimer>
 #include "rwaruntime.h"
 #include "rwaaudiooutput.h"
 #include "qoscserver.h"
@@ -100,6 +101,18 @@ public:
     PathObject *coordinatesPath;
     PathObject *downloadGamesPath;
     PathObject *positionPath;
+
+    /** True while a remote source moves the hero: Hero Follows RTK Position is
+     *  on, or a remote position (OSC /position or RTK) is at most maxAgeMs
+     *  old. The Map View then refuses to pick the hero up: the next position
+     *  would snap it back and redraw the marker from under the drag. */
+    bool heroIsRemoteControlled(int maxAgeMs = 2000) const;
+
+private:
+    /** Moves all entities to a position from a remote source and stamps it. */
+    void applyRemotePosition(const std::vector<double> &position);
+
+    QElapsedTimer lastRemotePosition;
 
 signals:
     void updateScene();
